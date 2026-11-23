@@ -1,8 +1,8 @@
 /* Renders blog posts from data/posts.json on blog.html and post.html.
  *
- * data/posts.json is a plain static file. The admin page commits a new copy
- * through the GitHub API, Vercel redeploys, and these pages pick it up — so
- * nothing here needs a server or a database.
+ * data/posts.json is a plain static file: edit it, commit it, and Vercel
+ * redeploys — so nothing here needs a server or a database. (There used to be
+ * an admin page that wrote it through the GitHub API; it was removed.)
  *
  * Every value out of the JSON is written with textContent or through a URL
  * check, never as raw HTML, so a post can never inject markup into the page.
