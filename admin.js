@@ -585,6 +585,7 @@
     posts = loaded;
     dirty = false;
     if (tokenInput) tokenInput.value = '';
+    loginMsg.textContent = '';
 
     gate.hidden = true;
     app.hidden = false;
