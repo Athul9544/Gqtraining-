@@ -101,32 +101,63 @@ committing to you.
 Redeploy after adding them — environment variables are only picked up by a new
 deployment.
 
-**Direct mode — the hosted admin with no environment variables at all**
+**The three ways the admin can sign in**
 
-If a deployment has no `ADMIN_PASSWORD` (or no `/api/admin` at all), the admin
-page does not give up: it offers a GitHub token instead of a password and
-talks to `api.github.com` itself. Reads, image uploads and saves all go
-straight from the browser to the Contents API, so the deployment never needs
-to hold a secret. This is what the live site uses while Vercel refuses to
-store environment variables.
+The page picks the best one the deployment can support, falling back a step at
+a time. Nothing is configured anywhere — it works it out on load.
 
-- The token is kept in `localStorage` on that one browser, under
-  `gq_admin_token`, and is sent to github.com only — never to the site, never
-  into the repository. **Sign out** clears it.
+| Mode | When | How you sign in |
+|---|---|---|
+| `server` | `ADMIN_PASSWORD` is set on the deployment | Password, checked on the server, HttpOnly session cookie. Used by `dev-server.js`. |
+| `vault` | no server password, but `data/admin-key.json` exists | Password, which decrypts the GitHub token **in the browser**. Used by the live site. |
+| `direct` | neither | Paste a fine-grained GitHub token by hand. |
+
+`vault` and `direct` both publish by committing through the GitHub Contents
+API straight from the browser, so the deployment holds no secret at all. That
+is what lets the hosted admin work while Vercel refuses to store environment
+variables.
+
+**How `vault` mode works, and what it costs**
+
+`set-admin-password.js` encrypts the GitHub token with the admin password —
+PBKDF2-SHA256 at 600,000 rounds, then AES-256-GCM — and writes the ciphertext
+to `data/admin-key.json`, which is committed like any other file.
+
+```bash
+node set-admin-password.js                  # uses ADMIN_PASSWORD from .env.local
+node set-admin-password.js "a new password" # changes it
+```
+
+Then commit and push `data/admin-key.json`.
+
+**This repository is public, so that ciphertext is public.** Anyone may
+download it and guess passwords against it offline, as fast as their hardware
+allows, and no rate limit can stop them — there is no server in the path to do
+the limiting. The 600,000 rounds make each guess cost real time, but *the
+password is the whole of the remaining security*. Use a long one that is not
+used anywhere else and does not contain the brand name. The script scores what
+you give it and says so when it is weak.
+
+If the password ever leaks, revoke the GitHub token — that makes
+`admin-key.json` useless to whoever holds it — then issue a new token, put it
+in `.env.local`, and run the script again.
+
+Other notes on both browser modes:
+
+- The decrypted token is held in `localStorage` under `gq_admin_token` for
+  eight hours, the same life as the server-side session cookie, then expires.
+  **Sign out** clears it immediately.
 - Sign-in proves the token can write before letting anyone in, using a PUT
   with a deliberately stale sha: a token that may write gets as far as the sha
   comparison and comes back 409, while a read-only one is refused 403 first.
   Neither writes anything.
-- Anyone who has that token can write to the repository, so treat it like a
-  password: use a fine-grained token scoped to **Contents: Read and write** on
-  this repository alone, and do not tick "stay signed in" on a shared
-  computer.
-- The page is `noindex, nofollow` and holds nothing useful without a token.
+- The token is sent to github.com only — never to the site itself.
+- The page is `noindex, nofollow`.
 
 Setting `ADMIN_PASSWORD` and `GITHUB_TOKEN` on the deployment switches it back
-to server mode automatically — no code change. Server mode is preferable where
-it is available, because the credential then lives on the server rather than
-in a browser.
+to `server` mode automatically, with no code change. That is the better
+arrangement wherever it is available, because the password is then checked on
+a server that can rate-limit it, and the ciphertext stops mattering.
 
 **How the password is handled.** It exists only as a Vercel environment
 variable. The browser posts an attempt to `/api/admin`, the server compares it

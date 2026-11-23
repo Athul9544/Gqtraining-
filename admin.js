@@ -27,7 +27,9 @@
   const API = '/api/admin';
   const GITHUB = 'https://api.github.com';
   const POSTS_PATH = 'data/posts.json';
+  const VAULT_PATH = 'data/admin-key.json';
   const TOKEN_KEY = 'gq_admin_token';
+  const SESSION_HOURS = 8;
   const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 
   const gate = document.getElementById('gate');
@@ -294,14 +296,81 @@
     };
   }
 
+  /* ----------------------------------------------------------- the vault  */
+
+  /* data/admin-key.json holds the GitHub token encrypted with the admin
+     password. The file is public — this repository is — so everything rests
+     on the password and on the cost of each guess. Both are fixed when
+     set-admin-password.js writes the file; this end only reads them. */
+
+  const fromB64 = (value) => Uint8Array.from(atob(value), ch => ch.charCodeAt(0));
+
+  async function loadVault() {
+    try {
+      const response = await fetch(VAULT_PATH + '?v=' + Date.now(), { cache: 'no-store' });
+      if (!response.ok) return null;
+      const file = await response.json();
+      return file && file.token && file.salt && file.iv ? file : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  async function unlock(vault, password) {
+    if (!window.crypto || !window.crypto.subtle) {
+      throw new Error('This browser cannot decrypt the sign-in file. Use a current browser over https.');
+    }
+
+    const material = await crypto.subtle.importKey(
+      'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']
+    );
+    const key = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: fromB64(vault.salt), iterations: vault.iterations || 600000, hash: 'SHA-256' },
+      material,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+
+    let plain;
+    try {
+      plain = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: fromB64(vault.iv) }, key, fromB64(vault.token)
+      );
+    } catch (err) {
+      /* AES-GCM fails to authenticate rather than returning rubbish, so a
+         failure here means the key was wrong, which means the password was. */
+      throw new Error('That password is not right.');
+    }
+    return new TextDecoder().decode(plain);
+  }
+
   /* ------------------------------------------------------- token storage  */
 
+  /* Kept for the same eight hours the server-side session cookie lasts, so
+     a token left on a browser does not stay usable indefinitely. */
   function rememberToken(token) {
-    try { localStorage.setItem(TOKEN_KEY, token); } catch (err) { /* private mode */ }
+    try {
+      localStorage.setItem(TOKEN_KEY, JSON.stringify({
+        token,
+        expires: Date.now() + SESSION_HOURS * 60 * 60 * 1000
+      }));
+    } catch (err) { /* private mode */ }
   }
 
   function storedToken() {
-    try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (err) { return ''; }
+    let raw;
+    try { raw = localStorage.getItem(TOKEN_KEY); } catch (err) { return ''; }
+    if (!raw) return '';
+
+    try {
+      const held = JSON.parse(raw);
+      if (!held || !held.token || !(held.expires > Date.now())) { forgetToken(); return ''; }
+      return held.token;
+    } catch (err) {
+      forgetToken();
+      return '';
+    }
   }
 
   function forgetToken() {
@@ -554,7 +623,7 @@
     loginMsg.textContent = message || '';
     loginMsg.className = 'note' + (message ? ' bad' : '');
 
-    const field = mode === 'direct' ? tokenInput : passwordInput;
+    const field = mode === 'direct' ? tokenInput : passwordInput;   /* 'vault' uses the password field */
     if (field) { field.value = ''; field.focus(); }
   }
 
@@ -598,12 +667,20 @@
 
     /* Each mode has its own submit button; only one of them is on screen. */
     const button = mode === 'direct' ? tokenBtn : loginBtn;
+    /* 'vault' uses the password field, so it uses that field's button too. */
     if (button) button.disabled = true;
     loginMsg.className = 'note';
     loginMsg.textContent = 'Checking…';
 
     try {
-      if (mode === 'direct') {
+      if (mode === 'vault') {
+        const password = String(passwordInput.value || '');
+        if (!password) throw new Error('Enter the password to sign in.');
+        loginMsg.textContent = 'Unlocking…';
+        const token = await unlock(vault, password);
+        passwordInput.value = '';
+        await signInWithToken(token, true);
+      } else if (mode === 'direct') {
         const token = String(tokenInput.value || '').trim();
         if (!token) throw new Error('Paste a GitHub token to sign in.');
         await signInWithToken(token, !rememberInput || rememberInput.checked);
@@ -642,7 +719,7 @@
     const note = document.getElementById('store-note');
     if (!note) return;
 
-    if (mode === 'direct') {
+    if (mode === 'direct' || mode === 'vault') {
       note.textContent = 'Saving commits data/posts.json to ' + config.repo +
         ' straight from this browser, which triggers a redeploy. The live blog ' +
         'updates within about a minute.';
@@ -661,13 +738,41 @@
   /* Filled in from the server when it answers, so the repository is not
      hard-coded in two places. These are the fallbacks for when it does not. */
   const config = { repo: 'Athul9544/Gqtraining-', branch: 'main' };
+  let vault = null;
 
+  function showPasswordField(why) {
+    document.getElementById('setup').hidden = true;
+    document.getElementById('login-fields').hidden = false;
+    const note = document.getElementById('setup-why');
+    if (note) note.textContent = why || '';
+  }
+
+  /* No server password and no encrypted token file: the only thing left is to
+     paste a GitHub token by hand. */
   function enterDirectMode(why) {
     mode = 'direct';
     document.getElementById('setup').hidden = false;
     document.getElementById('login-fields').hidden = true;
     document.getElementById('setup-why').textContent = why || '';
     describeStore(null);
+  }
+
+  /* Falls back one step at a time: a server that checks the password, then an
+     encrypted token the browser unlocks with it, then a pasted token. */
+  async function withoutServerPassword(why) {
+    vault = await loadVault();
+
+    if (vault) {
+      mode = 'vault';
+      if (vault.repo) config.repo = vault.repo;
+      if (vault.branch) config.branch = vault.branch;
+      describeStore(null);
+      showPasswordField('');
+      return tryStoredToken();
+    }
+
+    enterDirectMode(why);
+    return tryStoredToken();
   }
 
   (async function boot() {
@@ -678,9 +783,8 @@
       if (state.repo) config.repo = state.repo;
       if (state.branch) config.branch = state.branch;
     } catch (err) {
-      /* No admin API at all — direct mode is the only way in. */
-      enterDirectMode('This deployment has no admin API, so sign-in goes through GitHub.');
-      return tryStoredToken();
+      /* No admin API at all. */
+      return withoutServerPassword('This deployment has no admin API, so sign-in goes through GitHub.');
     }
 
     if (state.signedIn) {
@@ -693,14 +797,12 @@
       mode = 'server';
       backend = serverBackend;
       describeStore(state);
-      document.getElementById('setup').hidden = true;
-      document.getElementById('login-fields').hidden = false;
+      showPasswordField('');
       return showGate('');
     }
 
-    enterDirectMode('This deployment has no ' + state.missing.join(' or ') +
+    return withoutServerPassword('This deployment has no ' + state.missing.join(' or ') +
       ' set, so sign-in goes through GitHub instead.');
-    return tryStoredToken();
   })();
 
   /* Somebody who ticked "stay signed in" should not have to paste the token
