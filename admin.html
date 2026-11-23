@@ -22,19 +22,24 @@
 
     <!-- shown instead of the form when this deployment has no ADMIN_PASSWORD -->
     <div class="setup" id="setup" hidden>
-      <p class="setup-lead">This hosted admin is not switched on yet.</p>
+      <p class="setup-lead">Sign in with a GitHub token</p>
+      <p class="setup-intro">This deployment holds no password of its own, so
+        the admin signs in through GitHub and publishes straight to the
+        repository.</p>
 
-      <p><b>To switch it on</b> — on the computer that holds the project,
-        double-click <code>setup-hosted-admin.cmd</code>, or run:</p>
-      <pre>node setup-hosted-admin.js</pre>
-      <p>It sends the two values already in <code>.env.local</code> to Vercel
-        and redeploys. It checks the GitHub token can write before it starts,
-        and tells you how to fix it if it cannot.</p>
+      <label for="token">GitHub token</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false"
+             placeholder="github_pat_…">
+      <label class="check">
+        <input type="checkbox" id="remember" checked>
+        <span>Stay signed in on this device</span>
+      </label>
+      <button type="submit" class="btn btn-gold" id="token-btn">Sign in</button>
 
-      <p><b>Or skip it</b> and run the admin on your own computer — double-click
-        <code>start-admin.cmd</code>, then open
-        <b>http://localhost:4321/admin.html</b>. That works today and publishes
-        to the live blog exactly the same way.</p>
+      <p class="setup-note">The token stays in this browser and is sent to
+        github.com only — never to this site, and never into the repository.
+        Use the fine-grained token with <b>Contents: Read and write</b> on the
+        blog repository.</p>
 
       <p class="setup-why" id="setup-why"></p>
     </div>

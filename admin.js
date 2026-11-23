@@ -1,22 +1,44 @@
 /* Blog admin — front end.
  *
- * This file holds no password and no credentials of any kind. Signing in
- * posts the typed password to /api/admin, which compares it against the
- * ADMIN_PASSWORD environment variable on the server and replies with an
- * HttpOnly session cookie. The cookie is not readable from JavaScript, and
- * this page never learns what the password is.
+ * There are two ways this page can sign in, and it picks whichever the
+ * deployment it is served from can actually support.
+ *
+ *   server mode — the usual one. /api/admin holds ADMIN_PASSWORD and a GitHub
+ *                 token as environment variables. You type a password, the
+ *                 server checks it and sets an HttpOnly session cookie, and
+ *                 every read and write goes through the server. This page
+ *                 never sees a credential of any kind.
+ *
+ *   direct mode — used when the deployment has no environment variables set,
+ *                 which is the case on Vercel while the account cannot store
+ *                 them. There is no server-side password to check, so instead
+ *                 you sign in with a fine-grained GitHub token and this page
+ *                 talks to api.github.com itself. The token is kept in this
+ *                 browser and sent to github.com only. It is never sent to
+ *                 this site, never written into a page, and never committed —
+ *                 which matters, because this repository is public.
+ *
+ * Both modes end up doing the same thing: commit data/posts.json, let the
+ * deploy follow, and the live blog updates.
  */
 (function () {
   'use strict';
 
   const API = '/api/admin';
+  const GITHUB = 'https://api.github.com';
+  const POSTS_PATH = 'data/posts.json';
+  const TOKEN_KEY = 'gq_admin_token';
+  const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 
   const gate = document.getElementById('gate');
   const app = document.getElementById('app');
   const loginForm = document.getElementById('login-form');
   const loginBtn = document.getElementById('login-btn');
+  const tokenBtn = document.getElementById('token-btn');
   const loginMsg = document.getElementById('login-msg');
   const passwordInput = document.getElementById('password');
+  const tokenInput = document.getElementById('token');
+  const rememberInput = document.getElementById('remember');
   const statusEl = document.getElementById('status');
   const listEl = document.getElementById('list');
   const countEl = document.getElementById('count');
@@ -27,7 +49,10 @@
   let dirty = false;
   let serial = 0;
 
-  /* ----------------------------------------------------------- plumbing */
+  let mode = 'server';     /* 'server' or 'direct' */
+  let backend = null;
+
+  /* --------------------------------------------------------- server calls */
 
   async function call(action, payload, method) {
     const options = { method: method || 'POST', headers: {}, credentials: 'same-origin' };
@@ -62,6 +87,228 @@
     if (status === 413) return 'That file is too large.';
     return 'The server returned an error (' + status + ').';
   }
+
+  /* ------------------------------------------------------------- encoding */
+
+  /* btoa works on bytes, not characters, so anything above U+00FF has to be
+     encoded first — otherwise an em dash or a rupee sign throws, or worse,
+     silently stores the wrong bytes. */
+  function toBase64(text) {
+    const bytes = new TextEncoder().encode(text);
+    let binary = '';
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    return btoa(binary);
+  }
+
+  function fromBase64(value) {
+    const binary = atob(String(value || '').replace(/\s+/g, ''));
+    const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  }
+
+  /* --------------------------------------------------- the stored shape   */
+
+  /* In server mode the server rebuilds every post field by field and hands
+     back what it stored. Direct mode writes the file itself, so it has to
+     produce exactly the same shape here. */
+  const clean = (value, max) =>
+    String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, max);
+
+  function safeUrl(value) {
+    const raw = String(value == null ? '' : value).trim();
+    if (!raw) return '';
+    if (/^(assets|data)\//.test(raw) || /^\/(?!\/)/.test(raw) || /^[\w.-]+\.html(\?|#|$)/.test(raw)) {
+      return raw.slice(0, 400);
+    }
+    if (/^https?:\/\//i.test(raw)) return raw.slice(0, 400);
+    return '';
+  }
+
+  function slugify(value, fallback) {
+    const slug = String(value || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 70);
+    return slug || fallback;
+  }
+
+  function normalise(input) {
+    const list = Array.isArray(input) ? input : [];
+    const seen = new Set();
+
+    return list.slice(0, 200).map((raw, index) => {
+      const item = raw && typeof raw === 'object' ? raw : {};
+      const title = clean(item.title, 160) || 'Untitled post';
+
+      let slug = slugify(item.slug || title, 'post-' + (index + 1));
+      while (seen.has(slug)) slug += '-' + (index + 1);
+      seen.add(slug);
+
+      return {
+        id: clean(item.id, 80) || slug,
+        slug,
+        title,
+        tag: clean(item.tag, 40),
+        excerpt: clean(item.excerpt, 400),
+        image: safeUrl(item.image),
+        imageAlt: clean(item.imageAlt, 160),
+        link: safeUrl(item.link),
+        body: String(item.body == null ? '' : item.body).slice(0, 40000),
+        date: /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || '')) ? String(item.date) : '',
+        published: item.published !== false
+      };
+    });
+  }
+
+  /* ------------------------------------------------------------ backends  */
+
+  const serverBackend = {
+    label: 'server',
+    loadPosts: async () => (await call('posts', null, 'GET')).posts || [],
+    savePosts: async (list) => {
+      const result = await call('save', { posts: list });
+      return { posts: result.posts, git: result.git };
+    },
+    upload: async (filename, dataUrl) => (await call('upload', { filename, data: dataUrl })).path,
+    signOut: async () => { try { await call('logout'); } catch (err) { /* the cookie expires regardless */ } }
+  };
+
+  function githubBackend(token, repo, branch) {
+    let postsSha = null;
+
+    const contents = (path) =>
+      GITHUB + '/repos/' + repo + '/contents/' + path.split('/').map(encodeURIComponent).join('/');
+
+    async function api(url, init) {
+      let response;
+      try {
+        response = await fetch(url, Object.assign({}, init, {
+          headers: Object.assign({
+            'Authorization': 'Bearer ' + token,
+            'Accept': 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28'
+          }, (init && init.headers) || {})
+        }));
+      } catch (err) {
+        throw new Error('Could not reach GitHub. Check your connection.');
+      }
+
+      if (response.status === 401) throw signInAgain('GitHub rejected the token. It may have expired.');
+      if (response.status === 403 && init && init.method === 'PUT') {
+        throw new Error('GitHub refused the write. This token can read the repository but not ' +
+          'write to it — give it "Contents: Read and write" on ' + repo + '.');
+      }
+      if (response.status === 409) {
+        throw new Error('Someone else changed the posts file since this page loaded. ' +
+          'Reload the page and make the change again.');
+      }
+      if (!response.ok) {
+        let detail = '';
+        try { detail = (await response.json()).message || ''; } catch (err) { /* not JSON */ }
+        throw new Error('GitHub ' + response.status + (detail ? ': ' + detail : ''));
+      }
+      return response.status === 204 ? null : response.json();
+    }
+
+    function signInAgain(message) {
+      const error = new Error(message);
+      error.status = 401;
+      return error;
+    }
+
+    async function put(path, base64, message, sha) {
+      const body = { message, content: base64, branch };
+      if (sha) body.sha = sha;
+      return api(contents(path), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+    }
+
+    return {
+      label: 'direct',
+      repo,
+
+      loadPosts: async () => {
+        let file;
+        try {
+          file = await api(contents(POSTS_PATH) + '?ref=' + encodeURIComponent(branch));
+        } catch (err) {
+          /* A repository with no posts file yet is a fresh start, not a fault. */
+          if (/GitHub 404/.test(err.message)) { postsSha = null; return []; }
+          throw err;
+        }
+        postsSha = file.sha;
+
+        let parsed;
+        try {
+          parsed = JSON.parse(fromBase64(file.content).replace(/^﻿/, ''));
+        } catch (err) {
+          throw new Error(POSTS_PATH + ' in the repository is not valid JSON: ' + err.message);
+        }
+        return normalise(parsed && parsed.posts);
+      },
+
+      /* Proves the token may write without writing anything: a deliberately
+         stale sha gets as far as the comparison and comes back 409, while a
+         read-only token is turned away with 403 before that. Only safe once
+         the file is known to exist — otherwise this would create it. */
+      checkCanWrite: async () => {
+        if (!postsSha) return;
+        try {
+          await put(POSTS_PATH, toBase64('probe'), 'permission probe', '0'.repeat(40));
+        } catch (err) {
+          if (/changed the posts file/.test(err.message)) return;   /* 409 — can write */
+          throw err;
+        }
+      },
+
+      savePosts: async (list) => {
+        const kept = normalise(list);
+        const payload = { updatedAt: new Date().toISOString(), posts: kept };
+        const written = await put(
+          POSTS_PATH,
+          toBase64(JSON.stringify(payload, null, 2) + '\n'),
+          'Blog: update posts from the admin page',
+          postsSha
+        );
+        postsSha = written && written.content ? written.content.sha : postsSha;
+        return { posts: kept, git: { committed: true, pushed: true } };
+      },
+
+      upload: async (filename, dataUrl) => {
+        const match = /\.([A-Za-z0-9]+)$/.exec(filename || '');
+        const extension = match && { jpg: 'jpg', jpeg: 'jpg', png: 'png', webp: 'webp', gif: 'gif', svg: 'svg' }[match[1].toLowerCase()];
+        if (!extension) throw new Error('Use a .jpg, .png, .webp, .gif or .svg image.');
+
+        const stem = slugify(String(filename).replace(/\.[^.]+$/, ''), 'image');
+        const path = 'assets/img/blog/' + stem + '-' + Date.now().toString(36) + '.' + extension;
+
+        await put(path, String(dataUrl).replace(/^data:[^,]*,/, ''), 'Blog: add image ' + path, null);
+        return path;
+      },
+
+      signOut: async () => { forgetToken(); }
+    };
+  }
+
+  /* ------------------------------------------------------- token storage  */
+
+  function rememberToken(token) {
+    try { localStorage.setItem(TOKEN_KEY, token); } catch (err) { /* private mode */ }
+  }
+
+  function storedToken() {
+    try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (err) { return ''; }
+  }
+
+  function forgetToken() {
+    try { localStorage.removeItem(TOKEN_KEY); } catch (err) { /* nothing to clear */ }
+  }
+
+  /* ---------------------------------------------------------------- chrome */
 
   function say(message, tone) {
     statusEl.textContent = message || '';
@@ -226,7 +473,7 @@
     const file = input.files && input.files[0];
     if (!file) return;
 
-    if (file.size > 3 * 1024 * 1024) {
+    if (file.size > MAX_IMAGE_BYTES) {
       say('That image is ' + Math.round(file.size / 1024) + 'KB. The limit is 3MB — resize it first.', 'bad');
       input.value = '';
       return;
@@ -237,12 +484,12 @@
 
     reader.onload = async () => {
       try {
-        const result = await call('upload', { filename: file.name, data: reader.result });
-        post.image = result.path;
-        row.querySelector('[data-field="image"]').value = result.path;
+        const path = await backend.upload(file.name, reader.result);
+        post.image = path;
+        row.querySelector('[data-field="image"]').value = path;
         paintThumb(row, post);
         markDirty();
-        say('Uploaded ' + result.path + '. Press Save & publish when you are done.', 'ok');
+        say('Uploaded ' + path + '. Press Save & publish when you are done.', 'ok');
       } catch (err) {
         say(err.message, 'bad');
         if (err.status === 401) showGate('Your session expired. Sign in again.');
@@ -264,7 +511,7 @@
     say('Saving…', 'busy');
 
     try {
-      const result = await call('save', { posts });
+      const result = await backend.savePosts(posts);
       posts = result.posts;
       dirty = false;
       render();
@@ -287,13 +534,12 @@
   async function load() {
     say('Loading articles…', 'busy');
     try {
-      const result = await call('posts', null, 'GET');
-      posts = result.posts || [];
+      posts = await backend.loadPosts();
       dirty = false;
       render();
       say('');
     } catch (err) {
-      if (err.status === 401) return showGate('Please sign in.');
+      if (err.status === 401) return showGate(err.message || 'Please sign in.');
       render();
       say(err.message, 'bad');
     }
@@ -307,8 +553,9 @@
     dirty = false;
     loginMsg.textContent = message || '';
     loginMsg.className = 'note' + (message ? ' bad' : '');
-    passwordInput.value = '';
-    passwordInput.focus();
+
+    const field = mode === 'direct' ? tokenInput : passwordInput;
+    if (field) { field.value = ''; field.focus(); }
   }
 
   function showApp() {
@@ -317,27 +564,63 @@
     load();
   }
 
+  async function signInWithPassword() {
+    await call('login', { password: passwordInput.value });
+    passwordInput.value = '';
+    backend = serverBackend;
+    showApp();
+  }
+
+  async function signInWithToken(token, remember) {
+    const candidate = githubBackend(token, config.repo, config.branch);
+
+    /* Load before adopting it, so a bad token fails at the gate rather than
+       dropping someone into an editor that cannot read or write anything. */
+    const loaded = await candidate.loadPosts();
+    await candidate.checkCanWrite();
+
+    if (remember) rememberToken(token); else forgetToken();
+
+    backend = candidate;
+    posts = loaded;
+    dirty = false;
+    if (tokenInput) tokenInput.value = '';
+
+    gate.hidden = true;
+    app.hidden = false;
+    render();
+    say('');
+  }
+
   loginForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    loginBtn.disabled = true;
+
+    /* Each mode has its own submit button; only one of them is on screen. */
+    const button = mode === 'direct' ? tokenBtn : loginBtn;
+    if (button) button.disabled = true;
     loginMsg.className = 'note';
     loginMsg.textContent = 'Checking…';
 
     try {
-      await call('login', { password: passwordInput.value });
-      passwordInput.value = '';
-      showApp();
+      if (mode === 'direct') {
+        const token = String(tokenInput.value || '').trim();
+        if (!token) throw new Error('Paste a GitHub token to sign in.');
+        await signInWithToken(token, !rememberInput || rememberInput.checked);
+      } else {
+        await signInWithPassword();
+      }
     } catch (err) {
       loginMsg.className = 'note bad';
       loginMsg.textContent = err.message;
     } finally {
-      loginBtn.disabled = false;
+      if (button) button.disabled = false;
     }
   });
 
   document.getElementById('logout-btn').addEventListener('click', async () => {
     if (dirty && !confirm('You have unsaved changes. Sign out anyway?')) return;
-    try { await call('logout'); } catch (err) { /* the cookie expires regardless */ }
+    if (backend) await backend.signOut();
+    backend = null;
     showGate('Signed out.');
   });
 
@@ -353,47 +636,89 @@
   });
 
   /* The footer line should say what saving will really do here, which is not
-     the same when the admin runs locally as when it runs on Vercel. */
+     the same in each of the three arrangements. */
   function describeStore(state) {
     const note = document.getElementById('store-note');
     if (!note) return;
 
-    if (state.store === 'local') {
+    if (mode === 'direct') {
+      note.textContent = 'Saving commits data/posts.json to ' + config.repo +
+        ' straight from this browser, which triggers a redeploy. The live blog ' +
+        'updates within about a minute.';
+    } else if (state && state.store === 'local') {
       note.textContent = state.autoPush
         ? 'Saving writes data/posts.json, commits it and pushes. The live blog updates about a minute later.'
         : 'Saving writes data/posts.json only (GIT_AUTOPUSH=0). Commit and push it yourself to publish.';
     } else {
-      note.textContent = 'Saving commits data/posts.json to ' + (state.repo || 'the repository') +
+      note.textContent = 'Saving commits data/posts.json to ' + ((state && state.repo) || 'the repository') +
         ', which triggers a redeploy. The live blog updates within about a minute.';
     }
   }
 
   /* ---------------------------------------------------------------- boot */
 
+  /* Filled in from the server when it answers, so the repository is not
+     hard-coded in two places. These are the fallbacks for when it does not. */
+  const config = { repo: 'Athul9544/Gqtraining-', branch: 'main' };
+
+  function enterDirectMode(why) {
+    mode = 'direct';
+    document.getElementById('setup').hidden = false;
+    document.getElementById('login-fields').hidden = true;
+    document.getElementById('setup-why').textContent = why || '';
+    describeStore(null);
+  }
+
   (async function boot() {
+    let state = null;
+
     try {
-      const state = await call('session', null, 'GET');
+      state = await call('session', null, 'GET');
+      if (state.repo) config.repo = state.repo;
+      if (state.branch) config.branch = state.branch;
+    } catch (err) {
+      /* No admin API at all — direct mode is the only way in. */
+      enterDirectMode('This deployment has no admin API, so sign-in goes through GitHub.');
+      return tryStoredToken();
+    }
+
+    if (state.signedIn) {
+      backend = serverBackend;
       describeStore(state);
-      if (state.signedIn) return showApp();
+      return showApp();
+    }
 
-      /* No password on this deployment means signing in cannot ever succeed.
-         Hide the form rather than let someone type into a dead field. */
-      if (!state.configured) {
-        document.getElementById('setup').hidden = false;
-        document.getElementById('login-fields').hidden = true;
-        document.getElementById('setup-why').textContent =
-          'Technical reason: ' + state.missing.join(' and ') +
-          (state.missing.length > 1 ? ' are' : ' is') +
-          ' not set on this deployment.';
-        showGate('');
-        return;
-      }
-
+    if (state.configured) {
+      mode = 'server';
+      backend = serverBackend;
+      describeStore(state);
       document.getElementById('setup').hidden = true;
       document.getElementById('login-fields').hidden = false;
-      showGate('');
+      return showGate('');
+    }
+
+    enterDirectMode('This deployment has no ' + state.missing.join(' or ') +
+      ' set, so sign-in goes through GitHub instead.');
+    return tryStoredToken();
+  })();
+
+  /* Somebody who ticked "stay signed in" should not have to paste the token
+     again every time. A token that no longer works just lands them back on
+     the gate with the reason. */
+  async function tryStoredToken() {
+    const token = storedToken();
+    if (!token) return showGate('');
+
+    loginMsg.className = 'note';
+    loginMsg.textContent = 'Signing in…';
+    gate.hidden = false;
+
+    try {
+      await signInWithToken(token, true);
+      loginMsg.textContent = '';
     } catch (err) {
+      forgetToken();
       showGate(err.message);
     }
-  })();
+  }
 })();

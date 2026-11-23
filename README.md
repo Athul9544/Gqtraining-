@@ -99,8 +99,34 @@ committing to you.
 | `ADMIN_SESSION_SECRET` | no | Signs session cookies; falls back to `ADMIN_PASSWORD` |
 
 Redeploy after adding them — environment variables are only picked up by a new
-deployment. Until both required values are set, the login screen says which one
-is missing.
+deployment.
+
+**Direct mode — the hosted admin with no environment variables at all**
+
+If a deployment has no `ADMIN_PASSWORD` (or no `/api/admin` at all), the admin
+page does not give up: it offers a GitHub token instead of a password and
+talks to `api.github.com` itself. Reads, image uploads and saves all go
+straight from the browser to the Contents API, so the deployment never needs
+to hold a secret. This is what the live site uses while Vercel refuses to
+store environment variables.
+
+- The token is kept in `localStorage` on that one browser, under
+  `gq_admin_token`, and is sent to github.com only — never to the site, never
+  into the repository. **Sign out** clears it.
+- Sign-in proves the token can write before letting anyone in, using a PUT
+  with a deliberately stale sha: a token that may write gets as far as the sha
+  comparison and comes back 409, while a read-only one is refused 403 first.
+  Neither writes anything.
+- Anyone who has that token can write to the repository, so treat it like a
+  password: use a fine-grained token scoped to **Contents: Read and write** on
+  this repository alone, and do not tick "stay signed in" on a shared
+  computer.
+- The page is `noindex, nofollow` and holds nothing useful without a token.
+
+Setting `ADMIN_PASSWORD` and `GITHUB_TOKEN` on the deployment switches it back
+to server mode automatically — no code change. Server mode is preferable where
+it is available, because the credential then lives on the server rather than
+in a browser.
 
 **How the password is handled.** It exists only as a Vercel environment
 variable. The browser posts an attempt to `/api/admin`, the server compares it
@@ -151,6 +177,11 @@ vercel alias set <deployment-url> gqtraining.vercel.app
   the block is easy to miss. `athul9544s-projects` is the only team on the
   account, so there is no other scope to deploy under. Settle it at
   vercel.com/dashboard, then run `setup-hosted-admin.cmd` again.
+
+  **The hosted admin works anyway, through direct mode** (below), so this is
+  no longer blocking. Setting the variables would switch it back to the
+  server-side password, which is the nicer arrangement, but nothing waits on
+  it.
 - ~~The GitHub token can read but not write.~~ **Fixed** — the token now has
   **Contents: Read and write**, confirmed by a probe that sends a deliberately
   stale sha (a write-capable token answers 409; a read-only one answers 403).
