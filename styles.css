@@ -1254,7 +1254,13 @@ h1,h2,h3,h4{font-family:var(--font);line-height:1.1;font-weight:700;letter-spaci
   .hero-features li{border-right:0;padding:0}
   .hero-features li:not(:first-child){padding-left:0}
   .logo img{height:46px}
-  .burger{display:block}
+  /* above the slide-in panel, so it can still close the menu; the 6px gap
+     plus 2px line keeps the 8px shift that turns it into an X */
+  .burger{
+    display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;
+    position:relative;z-index:2;flex-shrink:0;
+  }
+  .burger span{width:28px;margin:0}
   .nav{
     position:fixed;inset:0 0 0 auto;width:min(80vw,320px);
     background:rgba(11,11,10,.98);backdrop-filter:blur(16px);
@@ -1286,7 +1292,8 @@ h1,h2,h3,h4{font-family:var(--font);line-height:1.1;font-weight:700;letter-spaci
      darken from the bottom instead of the side once the copy is full-width */
   /* full screen on a phone too — svh so the browser chrome does not clip it */
   .hero{min-height:100vh;min-height:100svh;padding:96px 0 48px}
-  .hero-photo{object-position:66% 46%}
+  /* portrait photo for phones: keep the seated figure in frame */
+  .hero-photo{object-position:60% 70%}
   .hero-copy h1{font-size:clamp(2.1rem,9.4vw,3rem)}
   .hero-sub{font-size:.97rem;max-width:none}
   /* stacked in one column, the panel needs room between the rows */
@@ -2035,7 +2042,8 @@ html{scroll-padding-top:96px}
    Anything tappable should clear roughly 44px on a phone. */
 @media (pointer:coarse){
   .reel-nav,.rev-nav{min-width:44px;min-height:44px}
-  .burger{width:44px;height:44px;display:grid;place-content:center}
+  /* size only — display stays with the breakpoints, or the lines collapse to nothing */
+  .burger{width:44px;height:44px}
   .nav a{padding-block:6px}
   .socials a{min-width:40px;min-height:40px}
 }
