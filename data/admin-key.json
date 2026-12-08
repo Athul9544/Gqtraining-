@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "note": "Encrypted GitHub token for the hosted blog admin. Ciphertext only — see set-admin-password.js.",
+  "kdf": "PBKDF2-SHA256",
+  "iterations": 600000,
+  "salt": "csuRn3tI7D3ub2oXlBFIoA==",
+  "iv": "rXZPBfb9rCfwxW+/",
+  "token": "dnBKq9GTyjR42QwNGM7XoXOG6/Ab+OVdgFnOcgIGH7viabt/XybFlSQVfxoYflZP+1CvL15NXPHXybtUub+UpKXjrJqCGilN0GrCclQPAmzxr3+Lr+wj2jL4LT5gMHdtUitVZiwHvygGxdvc6w==",
+  "repo": "Athul9544/Gqtraining-",
+  "branch": "main"
+}
