@@ -1,6 +1,19 @@
 {
-  "updatedAt": "2026-12-08T12:47:03.444Z",
+  "updatedAt": "2026-12-08T13:03:16.319Z",
   "posts": [
+    {
+      "id": "new-1-mxeplz85",
+      "slug": "test",
+      "title": "test",
+      "tag": "test",
+      "excerpt": "ss",
+      "image": "assets/img/blog/qr-code-mxepmco9.png",
+      "imageAlt": "",
+      "link": "",
+      "body": "",
+      "date": "2026-12-03",
+      "published": true
+    },
     {
       "id": "building-a-lead-system-not-just-running-ads",
       "slug": "building-a-lead-system-not-just-running-ads",
