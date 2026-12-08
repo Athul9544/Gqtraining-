@@ -1,31 +1,18 @@
 {
-    "updatedAt":  "2026-12-08T12:50:38.3707572Z",
-    "posts":  [
-                  {
-                      "id":  "zz-sync-test",
-                      "slug":  "zz-sync-test",
-                      "title":  "SYNC TEST - will be removed",
-                      "tag":  "Test",
-                      "excerpt":  "Checking admin saves reach the live site.",
-                      "image":  "",
-                      "imageAlt":  "",
-                      "link":  "",
-                      "body":  "",
-                      "date":  "",
-                      "published":  true
-                  },
-                  {
-                      "id":  "building-a-lead-system-not-just-running-ads",
-                      "slug":  "building-a-lead-system-not-just-running-ads",
-                      "title":  "Building a Lead System, Not Just Running Ads",
-                      "tag":  "Lead Generation",
-                      "excerpt":  "How to move people from awareness to enquiry to conversion, step by step.",
-                      "image":  "assets/img/professional.jpg",
-                      "imageAlt":  "",
-                      "link":  "",
-                      "body":  "",
-                      "date":  "",
-                      "published":  true
-                  }
-              ]
+  "updatedAt": "2026-12-08T12:47:03.444Z",
+  "posts": [
+    {
+      "id": "building-a-lead-system-not-just-running-ads",
+      "slug": "building-a-lead-system-not-just-running-ads",
+      "title": "Building a Lead System, Not Just Running Ads",
+      "tag": "Lead Generation",
+      "excerpt": "How to move people from awareness to enquiry to conversion, step by step.",
+      "image": "assets/img/professional.jpg",
+      "imageAlt": "",
+      "link": "",
+      "body": "",
+      "date": "",
+      "published": true
+    }
+  ]
 }
