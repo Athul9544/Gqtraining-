@@ -1,8 +1,10 @@
 /* Renders blog posts from data/posts.json on blog.html and post.html.
  *
- * data/posts.json is a plain static file. The admin page commits a new copy
- * through the GitHub API, Vercel redeploys, and these pages pick it up — so
- * nothing here needs a server or a database.
+ * The admin page commits data/posts.json to GitHub. These pages read that
+ * committed copy straight from the GitHub API, so a save shows up within
+ * seconds on every deployment — gqtraining.vercel.app included, which is not
+ * redeployed by pushes. If GitHub cannot be reached (offline, rate limited),
+ * they fall back to the copy deployed with the site.
  *
  * Every value out of the JSON is written with textContent or through a URL
  * check, never as raw HTML, so a post can never inject markup into the page.
@@ -11,6 +13,16 @@
   'use strict';
 
   const POSTS_URL = 'data/posts.json';
+
+  /* Where the admin page commits. Keep in step with data/admin-key.json. */
+  const REPO = 'Athul9544/Gqtraining-';
+  const BRANCH = 'main';
+  const LIVE_POSTS_URL = 'https://api.github.com/repos/' + REPO + '/contents/' + POSTS_URL +
+    '?ref=' + BRANCH;
+  /* Images the admin uploads land here, and exist only on GitHub until the
+     next deploy — so when the posts came from GitHub, the images do too. */
+  const UPLOAD_DIR = 'assets/img/blog/';
+  const RAW_BASE = 'https://raw.githubusercontent.com/' + REPO + '/' + BRANCH + '/';
 
   /* Blocks javascript:, data: and anything else that is not a plain link. */
   function safeUrl(value) {
@@ -25,13 +37,33 @@
 
   const isExternal = (url) => /^https?:\/\//i.test(url);
 
+  function fetchPosts(url, options) {
+    return fetch(url, options).then(response => {
+      if (!response.ok) throw new Error('posts ' + response.status);
+      return response.json();
+    }).then(data => {
+      if (!data || !Array.isArray(data.posts)) throw new Error('posts: bad shape');
+      return data.posts;
+    });
+  }
+
+  function fromGitHub(posts) {
+    return posts.map(post => {
+      if (!post || typeof post.image !== 'string' || !post.image.startsWith(UPLOAD_DIR)) return post;
+      return Object.assign({}, post, { image: RAW_BASE + post.image });
+    });
+  }
+
   function loadPosts() {
-    return fetch(POSTS_URL, { cache: 'no-cache' })
-      .then(response => {
-        if (!response.ok) throw new Error('posts ' + response.status);
-        return response.json();
-      })
-      .then(data => (data && Array.isArray(data.posts) ? data.posts : []))
+    /* no-cache revalidates with GitHub's ETag, so a fresh save is seen at once
+       and an unchanged file costs a 304, which GitHub does not rate-limit. */
+    const live = fetchPosts(LIVE_POSTS_URL, {
+      cache: 'no-cache',
+      headers: { Accept: 'application/vnd.github.raw+json' }
+    }).then(fromGitHub);
+
+    return live
+      .catch(() => fetchPosts(POSTS_URL, { cache: 'no-cache' }))
       .then(posts => posts.filter(post => post && post.published !== false && post.title));
   }
 
