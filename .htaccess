@@ -19,7 +19,7 @@ RewriteRule ^api/_ - [R=404,L]
 RewriteRule ^api/storage(/|$) - [R=404,L]
 RewriteRule ^api/(gq-config|contact-config)\.php$ - [R=404,L]
 RewriteRule ^(gq-config|resend-config)\.php$ - [R=404,L]
-RewriteRule ^(dev-server|set-admin-password|setup-hosted-admin)\.js$ - [R=404,L]
+RewriteRule ^(dev-server|set-admin-password|setup-hosted-admin|stamp-assets)\.js$ - [R=404,L]
 RewriteRule ^.+\.(cmd|md)$ - [R=404,L]
 
 # --- API (PHP) ----------------------------------------------------------------
