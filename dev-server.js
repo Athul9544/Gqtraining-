@@ -1,6 +1,6 @@
 /* Local server for the blog admin.
  *
- *   node dev-server.js        then open http://localhost:4321/admin.html
+ *   node dev-server.js        then open http://localhost:4321/admin
  *
  * It serves the site exactly as Vercel does and runs the same functions from
  * api/, reading ADMIN_PASSWORD from .env.local (gitignored, never deployed).
@@ -99,7 +99,20 @@ const server = http.createServer(async (req, res) => {
   }
 
   let rel = decodeURIComponent(url.pathname);
+
+  /* Clean URLs, as vercel.json's cleanUrls does on Vercel: /blog serves
+     blog.html, and an old /blog.html (or /index.html) link redirects to
+     /blog (or /), keeping any ?query. */
+  const htmlPage = /^\/(.+)\.html$/.exec(rel);
+  if (htmlPage) {
+    const clean = htmlPage[1] === 'index' ? '/' : '/' + htmlPage[1];
+    res.statusCode = 308;
+    res.setHeader('Location', clean + url.search);
+    return res.end();
+  }
   if (rel === '/') rel = '/index.html';
+  else if (!path.extname(rel) && fs.existsSync(path.resolve(ROOT, '.' + rel + '.html'))) rel += '.html';
+
   const file = path.resolve(ROOT, '.' + rel);
 
   /* never serve anything outside the project, or the secrets file */
@@ -121,7 +134,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log('Golden Qube running on http://localhost:' + PORT);
-  console.log('Blog admin:            http://localhost:' + PORT + '/admin.html');
+  console.log('Blog admin:            http://localhost:' + PORT + '/admin');
 
   if (!process.env.ADMIN_PASSWORD) {
     console.log('\n  ! ADMIN_PASSWORD is missing from .env.local — the admin will not sign in.');

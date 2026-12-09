@@ -555,7 +555,7 @@ if (form) {
       if (msg) msg.textContent = 'Please enter your e-mail address.';
       return;
     }
-    window.location.href = 'contact.html?email=' + encodeURIComponent(email);
+    window.location.href = '/contact?email=' + encodeURIComponent(email);
   });
 }
 

@@ -135,7 +135,7 @@
     const link = safeUrl(post.link);
     if (link) return { href: link, external: isExternal(link) };
     if (String(post.body || '').trim() && post.slug) {
-      return { href: 'post.html?p=' + encodeURIComponent(post.slug), external: false };
+      return { href: '/post?p=' + encodeURIComponent(post.slug), external: false };
     }
     return null;
   }
@@ -312,7 +312,7 @@
       paragraph.textContent = message;
       const back = document.createElement('a');
       back.className = 'btn btn-gold';
-      back.href = 'blog.html';
+      back.href = '/blog';
       back.textContent = 'Back to the blog';
       root.append(heading, paragraph, back);
     };
@@ -371,7 +371,7 @@
 
       const back = document.createElement('a');
       back.className = 'link-more';
-      back.href = 'blog.html';
+      back.href = '/blog';
       back.textContent = '← Back to all articles';
       root.appendChild(back);
     }
