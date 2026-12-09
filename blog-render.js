@@ -1,10 +1,20 @@
-/* Renders blog posts from data/posts.json on blog.html and post.html.
+/* Renders blog posts on blog.html and post.html, and keeps them current.
  *
- * The admin page commits data/posts.json to GitHub. These pages read that
- * committed copy straight from the GitHub API, so a save shows up within
- * seconds on every deployment — gqtraining.vercel.app included, which is not
- * redeployed by pushes. If GitHub cannot be reached (offline, rate limited),
- * they fall back to the copy deployed with the site.
+ * The admin page saves data/posts.json to GitHub (or, run locally, to the
+ * working copy). These pages read that same file — never a copy baked into
+ * the deployment — so a save shows up without a redeploy, and the page
+ * updates itself while it is open, without a refresh.
+ *
+ * Where the posts come from, best first:
+ *   1. /api/posts — the site's own function, reading GitHub with a token.
+ *      No caching anywhere, so a save is visible on the next check (5s).
+ *   2. The GitHub API, read anonymously. Used when the deployment holds no
+ *      token. GitHub limits anonymous reads to 60 an hour per visitor, so this
+ *      is checked less often (every 90s, and when the tab regains focus).
+ *   3. data/posts.json as deployed — only if GitHub cannot be reached.
+ *
+ * A save made in the admin page in the same browser is picked up at once
+ * through a localStorage signal, whichever source is in use.
  *
  * Every value out of the JSON is written with textContent or through a URL
  * check, never as raw HTML, so a post can never inject markup into the page.
@@ -37,9 +47,29 @@
 
   const isExternal = (url) => /^https?:\/\//i.test(url);
 
+  const API_URL = 'api/posts';
+  /* Set by admin.js after every successful save. */
+  const SAVED_SIGNAL = 'gq-blog-saved';
+
+  const POLL_API_MS = 5000;
+  const POLL_GITHUB_MS = 90000;
+  const POLL_STATIC_MS = 300000;
+
+  /* null = not tried yet; false = this deployment has no working /api/posts */
+  let apiAvailable = null;
+  let source = null;
+
+  /* The query string makes every read a new URL, so neither the browser nor
+     any CDN in between can hand back an older copy. */
+  const fresh = (url) => url + (url.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now();
+
   function fetchPosts(url, options) {
-    return fetch(url, options).then(response => {
-      if (!response.ok) throw new Error('posts ' + response.status);
+    return fetch(fresh(url), Object.assign({ cache: 'no-store' }, options)).then(response => {
+      if (!response.ok) {
+        const error = new Error('posts ' + response.status);
+        error.status = response.status;
+        throw error;
+      }
       return response.json();
     }).then(data => {
       if (!data || !Array.isArray(data.posts)) throw new Error('posts: bad shape');
@@ -54,16 +84,33 @@
     });
   }
 
-  function loadPosts() {
-    /* no-cache revalidates with GitHub's ETag, so a fresh save is seen at once
-       and an unchanged file costs a 304, which GitHub does not rate-limit. */
-    const live = fetchPosts(LIVE_POSTS_URL, {
-      cache: 'no-cache',
-      headers: { Accept: 'application/vnd.github.raw+json' }
-    }).then(fromGitHub);
+  function fromApi() {
+    return fetchPosts(API_URL).then(posts => { apiAvailable = true; source = 'api'; return posts; });
+  }
 
-    return live
-      .catch(() => fetchPosts(POSTS_URL, { cache: 'no-cache' }))
+  function fromGitHubApi() {
+    return fetchPosts(LIVE_POSTS_URL, { headers: { Accept: 'application/vnd.github.raw+json' } })
+      .then(posts => { source = 'github'; return fromGitHub(posts); });
+  }
+
+  function fromDeployed() {
+    return fetchPosts(POSTS_URL).then(posts => { source = 'static'; return posts; });
+  }
+
+  function loadPosts() {
+    const first = apiAvailable === false
+      ? fromGitHubApi()
+      : fromApi().catch(err => {
+          /* 404: no function here (a static host, or file://). 503: no token on
+             this deployment. Neither will change while the page is open. */
+          if (!err.status || err.status === 404 || err.status === 503 || err.status === 405) {
+            apiAvailable = false;
+          }
+          return fromGitHubApi();
+        });
+
+    return first
+      .catch(() => fromDeployed())
       .then(posts => posts.filter(post => post && post.published !== false && post.title));
   }
 
@@ -142,17 +189,21 @@
     return article;
   }
 
-  function renderList() {
+  function renderList(posts) {
     const grid = document.getElementById('post-grid');
     if (!grid) return;
 
-    loadPosts().then(posts => {
-      /* Leave the markup already in the page alone if there is nothing to
-         show — a blank grid is worse than the posts that shipped with it. */
-      if (!posts.length) return;
-      grid.textContent = '';
-      posts.forEach(post => grid.appendChild(buildCard(post)));
-    }).catch(() => { /* keep the static cards that are already on the page */ });
+    grid.textContent = '';
+    if (!posts.length) {
+      /* Every post was deleted or drafted: say so, rather than leaving the
+         sample cards in the HTML on show as if they were current. */
+      const empty = document.createElement('p');
+      empty.className = 'post-empty';
+      empty.textContent = 'New articles are on their way. Check back soon.';
+      grid.appendChild(empty);
+      return;
+    }
+    posts.forEach(post => grid.appendChild(buildCard(post)));
   }
 
   /* -------------------------------------------------------- post bodies - */
@@ -229,7 +280,7 @@
     });
   }
 
-  function renderSingle() {
+  function renderSingle(posts, loadFailed) {
     const root = document.getElementById('post-single');
     if (!root) return;
 
@@ -249,7 +300,9 @@
       root.append(heading, paragraph, back);
     };
 
-    loadPosts().then(posts => {
+    if (loadFailed) return fail('The article list could not be loaded. Please try again.');
+
+    {
       const post = posts.find(item => item.slug === slug);
       if (!post) return fail('That article may have been renamed or removed.');
 
@@ -304,12 +357,90 @@
       back.href = 'blog.html';
       back.textContent = '← Back to all articles';
       root.appendChild(back);
-    }).catch(() => fail('The article list could not be loaded. Please try again.'));
+    }
+  }
+
+  /* ------------------------------------------------------ keeping current - */
+
+  let shown = null;        /* what is on screen, serialised, to skip no-op redraws */
+  let lastFetch = 0;
+  let timer = 0;
+  let inFlight = null;
+
+  function refresh() {
+    if (inFlight) return inFlight;
+    lastFetch = Date.now();
+
+    inFlight = loadPosts().then(posts => {
+      const key = JSON.stringify(posts);
+      if (key === shown) return;           /* nothing changed: leave the page alone */
+      shown = key;
+      renderList(posts);
+      renderSingle(posts, false);
+    }).catch(() => {
+      /* Every source failed. First load: say so on an article page, keep the
+         sample cards on the list. Later: keep what is already showing. */
+      if (shown === null) renderSingle([], true);
+    }).then(reveal, reveal).then(() => { inFlight = null; });
+
+    return inFlight;
+  }
+
+  function interval() {
+    if (source === 'api') return POLL_API_MS;
+    if (source === 'github') return POLL_GITHUB_MS;
+    return POLL_STATIC_MS;
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      /* a hidden tab costs nothing; it catches up when it is shown again */
+      if (document.hidden) return schedule();
+      refresh().then(schedule);
+    }, interval());
+  }
+
+  /* Back on the tab: check now if the last check is old enough for this
+     source — anonymous GitHub reads are rationed, the site's own are not. */
+  function onReturn() {
+    if (document.hidden) return;
+    const minGap = source === 'api' ? 1000 : 30000;
+    if (Date.now() - lastFetch >= minGap) refresh().then(schedule);
+  }
+
+  /* A save in the admin page, in another tab of this browser. GitHub can take
+     a few seconds to serve the new commit everywhere, so look again shortly. */
+  function onSaved(event) {
+    if (event.key !== SAVED_SIGNAL) return;
+    refresh();
+    setTimeout(refresh, 4000);
+    setTimeout(() => refresh().then(schedule), 15000);
+  }
+
+  /* The sample cards in blog.html may be posts that were since deleted, so
+     they stay hidden until the real list arrives — or briefly, if it is slow. */
+  let revealed = false;
+  function hideUntilLoaded() {
+    const grid = document.getElementById('post-grid');
+    if (!grid) return;
+    grid.style.visibility = 'hidden';
+    setTimeout(reveal, 2500);
+  }
+  function reveal() {
+    if (revealed) return;
+    revealed = true;
+    const grid = document.getElementById('post-grid');
+    if (grid) grid.style.visibility = '';
   }
 
   function start() {
-    renderList();
-    renderSingle();
+    if (!document.getElementById('post-grid') && !document.getElementById('post-single')) return;
+    hideUntilLoaded();
+    refresh().then(schedule);
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    window.addEventListener('storage', onSaved);
   }
 
   if (document.readyState === 'loading') {

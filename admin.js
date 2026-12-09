@@ -57,7 +57,7 @@
   /* --------------------------------------------------------- server calls */
 
   async function call(action, payload, method) {
-    const options = { method: method || 'POST', headers: {}, credentials: 'same-origin' };
+    const options = { method: method || 'POST', headers: {}, credentials: 'same-origin', cache: 'no-store' };
     if (options.method === 'POST') {
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(Object.assign({ action }, payload || {}));
@@ -185,7 +185,10 @@
     async function api(url, init) {
       let response;
       try {
-        response = await fetch(url, Object.assign({}, init, {
+        /* no-store: GitHub lets browsers keep a read for 60s. Reloading the
+           admin within that minute would otherwise show the list from before
+           the last save — and the next save would fail on the stale sha. */
+        response = await fetch(url, Object.assign({ cache: 'no-store' }, init, {
           headers: Object.assign({
             'Authorization': 'Bearer ' + token,
             'Accept': 'application/vnd.github+json',
@@ -585,12 +588,16 @@
       dirty = false;
       render();
 
+      /* Tells any blog tab open in this browser to fetch the new posts now
+         (blog-render.js listens for this key). */
+      try { localStorage.setItem('gq-blog-saved', String(Date.now())); } catch (err) { /* private mode */ }
+
       /* The local store reports back what git actually managed to do, which
          may be less than a clean commit-and-push. */
       if (result.git && !result.git.pushed) {
         say('Saved. ' + result.git.note, result.git.committed ? 'busy' : 'bad');
       } else {
-        say('Saved. The live blog updates in about a minute.', 'ok');
+        say('Saved. Open blog pages update by themselves within moments.', 'ok');
       }
     } catch (err) {
       say(err.message, 'bad');
