@@ -2,8 +2,8 @@
 #
 # Clean URLs, matching vercel.json "cleanUrls": /blog serves blog.html, and an
 # old /blog.html link redirects to /blog. The api/ Node functions do not run
-# here: the contact form goes to api/contact.php instead, and the blog and the
-# admin page fall back to reading GitHub directly.
+# here, so /api/admin, /api/posts and /api/contact go to their PHP twins. The
+# blog and the admin then share one store on this server (api/storage).
 
 Options -MultiViews -Indexes
 DirectoryIndex index.html
@@ -13,14 +13,17 @@ RewriteEngine On
 # --- private files -----------------------------------------------------------
 # dotfiles (.env.local, .git...) — but keep .well-known, which SSL renewal uses
 RewriteRule (^|/)\.(?!well-known/) - [R=404,L]
-# server-side sources and the contact form's local key file
+# server-side sources, helpers, the private config file and the live store
 RewriteRule ^api/.+\.js$ - [R=404,L]
-RewriteRule ^api/contact-config\.php$ - [R=404,L]
+RewriteRule ^api/_ - [R=404,L]
+RewriteRule ^api/storage(/|$) - [R=404,L]
+RewriteRule ^api/(gq-config|contact-config)\.php$ - [R=404,L]
+RewriteRule ^(gq-config|resend-config)\.php$ - [R=404,L]
 RewriteRule ^(dev-server|set-admin-password|setup-hosted-admin)\.js$ - [R=404,L]
 RewriteRule ^.+\.(cmd|md)$ - [R=404,L]
 
-# --- contact form ------------------------------------------------------------
-RewriteRule ^api/contact/?$ api/contact.php [L]
+# --- API (PHP) ----------------------------------------------------------------
+RewriteRule ^api/(admin|posts|contact)/?$ api/$1.php [L,QSA]
 
 # --- clean URLs ----------------------------------------------------------------
 # /index.html -> /   (THE_REQUEST is the browser's own request line, so the
@@ -40,7 +43,11 @@ RewriteRule ^(.+?)/?$ $1.html [L]
 # --- caching -------------------------------------------------------------------
 # Pages and the blog's data must never be served stale; images and fonts may be.
 <IfModule mod_headers.c>
-  <FilesMatch "\.(html|json)$">
+  <FilesMatch "\.(html|json|js|css)$">
     Header set Cache-Control "no-cache, must-revalidate"
   </FilesMatch>
+</IfModule>
+# Hostinger's LiteSpeed page cache must not keep old copies of pages or the API
+<IfModule LiteSpeed>
+  CacheLookup off
 </IfModule>

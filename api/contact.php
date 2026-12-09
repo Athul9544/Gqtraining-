@@ -4,19 +4,13 @@
  * script.js does not need to know which host it is on. .htaccess routes
  * /api/contact here.
  *
- * The Resend key is NOT in this file — the repository is public. It is read,
- * in this order, from:
- *   1. the RESEND_API_KEY environment variable, if the host sets one;
- *   2. resend-config.php one level ABOVE the web root (outside public_html,
- *      so it can never be downloaded) — the recommended place;
- *   3. api/contact-config.php next to this file (gitignored, and blocked by
- *      .htaccess).
- * Either config file is just:
- *   <?php return ['RESEND_API_KEY' => 're_...', 'CONTACT_TO' => 'info@goldenqube.com'];
+ * The Resend key is NOT in this file — the repository is public. It comes
+ * from the private config file shared with the admin (gq-config.php, see
+ * _common.php for where it is looked for).
  */
 
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store');
+require __DIR__ . '/_common.php';
+gq_no_cache();
 
 const DEFAULT_TO = 'info@goldenqube.com';
 const DEFAULT_FROM = 'Golden Qube Website <onboarding@resend.dev>';
@@ -35,22 +29,7 @@ function clean($value, int $max): string {
 }
 
 function config(): array {
-  $config = [];
-  $candidates = [
-    dirname($_SERVER['DOCUMENT_ROOT'] ?? __DIR__ . '/..') . '/resend-config.php',
-    __DIR__ . '/contact-config.php',
-  ];
-  foreach ($candidates as $file) {
-    if (is_file($file)) {
-      $loaded = include $file;
-      if (is_array($loaded)) { $config = $loaded; break; }
-    }
-  }
-  $env = getenv('RESEND_API_KEY');
-  if ($env) $config['RESEND_API_KEY'] = $env;
-  if (getenv('CONTACT_TO')) $config['CONTACT_TO'] = getenv('CONTACT_TO');
-  if (getenv('CONTACT_FROM')) $config['CONTACT_FROM'] = getenv('CONTACT_FROM');
-  return $config;
+  return gq_config();
 }
 
 /* A file per visitor address in the temp folder: enough to stop one browser
@@ -157,7 +136,6 @@ curl_setopt_array($ch, [
 $result = curl_exec($ch);
 $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
 $error = curl_error($ch);
-curl_close($ch);
 
 if ($result === false) {
   error_log('Could not reach Resend: ' . $error);

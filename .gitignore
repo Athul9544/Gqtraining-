@@ -2,3 +2,6 @@
 .env*
 api/contact-config.php
 resend-config.php
+api/gq-config.php
+gq-config.php
+api/storage/

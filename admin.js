@@ -18,8 +18,9 @@
  *                 this site, never written into a page, and never committed —
  *                 which matters, because this repository is public.
  *
- * Both modes end up doing the same thing: commit data/posts.json, let the
- * deploy follow, and the live blog updates.
+ * On PHP hosting (Hostinger) the server mode is api/admin.php, which keeps the
+ * posts on that server; the blog reads them back through api/posts.php, so a
+ * save is live at once. On Vercel it is api/admin.js, which commits to GitHub.
  */
 (function () {
   'use strict';
@@ -730,6 +731,8 @@
       note.textContent = 'Saving commits data/posts.json to ' + config.repo +
         ' straight from this browser, which triggers a redeploy. The live blog ' +
         'updates within about a minute.';
+    } else if (state && state.store === 'server') {
+      note.textContent = 'Saving updates the live blog straight away — no upload or redeploy needed.';
     } else if (state && state.store === 'local') {
       note.textContent = state.autoPush
         ? 'Saving writes data/posts.json, commits it and pushes. The live blog updates about a minute later.'
