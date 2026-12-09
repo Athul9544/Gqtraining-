@@ -9,9 +9,11 @@
  *   1. /api/posts — the site's own function, reading GitHub with a token.
  *      No caching anywhere, so a save is visible on the next check (5s).
  *   2. The GitHub API, read anonymously. Used when the deployment holds no
- *      token. GitHub limits anonymous reads to 60 an hour per visitor, so this
- *      is checked less often (every 90s, and when the tab regains focus).
- *   3. data/posts.json as deployed — only if GitHub cannot be reached.
+ *      token. GitHub allows 60 anonymous reads an hour per visitor, so the
+ *      page spreads them out (about once a minute, never more than every
+ *      20s) and also checks when the tab regains focus.
+ *   3. data/posts.json as deployed — on the first load only, if GitHub
+ *      cannot be reached.
  *
  * A save made in the admin page in the same browser is picked up at once
  * through a localStorage signal, whichever source is in use.
@@ -52,8 +54,15 @@
   const SAVED_SIGNAL = 'gq-blog-saved';
 
   const POLL_API_MS = 5000;
-  const POLL_GITHUB_MS = 90000;
+  const POLL_GITHUB_MIN_MS = 20000;
+  const POLL_GITHUB_DEFAULT_MS = 60000;
   const POLL_STATIC_MS = 300000;
+  /* anonymous reads held back for tab returns and saves in this browser */
+  const GITHUB_SPARE = 6;
+
+  /* GitHub's own count of this visitor's remaining anonymous reads */
+  let ghRemaining = null;
+  let ghResetAt = 0;
 
   /* null = not tried yet; false = this deployment has no working /api/posts */
   let apiAvailable = null;
@@ -65,6 +74,11 @@
 
   function fetchPosts(url, options) {
     return fetch(fresh(url), Object.assign({ cache: 'no-store' }, options)).then(response => {
+      const remaining = response.headers.get('x-ratelimit-remaining');
+      if (remaining !== null) {
+        ghRemaining = Number(remaining);
+        ghResetAt = Number(response.headers.get('x-ratelimit-reset')) * 1000 || 0;
+      }
       if (!response.ok) {
         const error = new Error('posts ' + response.status);
         error.status = response.status;
@@ -97,7 +111,10 @@
     return fetchPosts(POSTS_URL).then(posts => { source = 'static'; return posts; });
   }
 
-  function loadPosts() {
+  /* allowStatic: only on the first load. Later, a failed read (GitHub rate
+     limit, a dropped connection) keeps what is showing — the deployed copy
+     may be older and would bring back posts that were deleted. */
+  function loadPosts(allowStatic) {
     const first = apiAvailable === false
       ? fromGitHubApi()
       : fromApi().catch(err => {
@@ -110,7 +127,7 @@
         });
 
     return first
-      .catch(() => fromDeployed())
+      .catch(err => { if (allowStatic) return fromDeployed(); throw err; })
       .then(posts => posts.filter(post => post && post.published !== false && post.title));
   }
 
@@ -371,7 +388,7 @@
     if (inFlight) return inFlight;
     lastFetch = Date.now();
 
-    inFlight = loadPosts().then(posts => {
+    inFlight = loadPosts(shown === null).then(posts => {
       const key = JSON.stringify(posts);
       if (key === shown) return;           /* nothing changed: leave the page alone */
       shown = key;
@@ -386,9 +403,19 @@
     return inFlight;
   }
 
+  /* Spreads what is left of the hour's anonymous GitHub reads evenly over
+     the time until they reset, keeping a few in hand. */
+  function githubInterval() {
+    if (ghRemaining === null || !ghResetAt) return POLL_GITHUB_DEFAULT_MS;
+    const untilReset = Math.max(0, ghResetAt - Date.now());
+    const usable = ghRemaining - GITHUB_SPARE;
+    if (usable <= 0) return untilReset + 5000;
+    return Math.max(POLL_GITHUB_MIN_MS, Math.ceil(untilReset / usable));
+  }
+
   function interval() {
     if (source === 'api') return POLL_API_MS;
-    if (source === 'github') return POLL_GITHUB_MS;
+    if (source === 'github' || apiAvailable === false) return githubInterval();
     return POLL_STATIC_MS;
   }
 
