@@ -63,7 +63,9 @@ module.exports = async (req, res) => {
     return res.status(429).json({ ok: false, error: 'too_many', message: 'Too many messages from here. Please try again in a few minutes.' });
   }
 
-  const key = process.env.RESEND_API_KEY;
+  /* A value pasted or piped in from Windows can carry an invisible byte-order
+     mark, which breaks the Authorization header outright — strip it. */
+  const key = String(process.env.RESEND_API_KEY || '').replace(/^﻿/, '').trim();
   if (!key) {
     return res.status(503).json({ ok: false, error: 'not_configured', message: 'The form is not connected yet. Please call or e-mail us directly.' });
   }
@@ -85,6 +87,7 @@ module.exports = async (req, res) => {
       })
     });
   } catch (err) {
+    console.error('Could not reach Resend:', err && err.message, err && err.cause && (err.cause.code || err.cause.message));
     return res.status(502).json({ ok: false, error: 'unreachable', message: 'Your message could not be sent. Please try again.' });
   }
 
