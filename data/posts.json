@@ -1,10 +1,10 @@
 {
-  "updatedAt": "2026-12-09T04:35:34.192Z",
+  "updatedAt": "2026-12-09T04:36:32.077Z",
   "posts": [
     {
       "id": "zz-sync-test",
       "slug": "zz-sync-test",
-      "title": "SYNC TEST added",
+      "title": "SYNC TEST edit one",
       "tag": "Test",
       "excerpt": "x",
       "image": "assets/img/blog/zz-sync-test.png",
