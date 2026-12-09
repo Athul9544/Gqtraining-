@@ -1,2 +1,4 @@
 .vercel
 .env*
+api/contact-config.php
+resend-config.php

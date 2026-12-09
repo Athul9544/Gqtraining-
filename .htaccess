@@ -1,0 +1,46 @@
+# Hostinger (Apache / LiteSpeed). Vercel ignores this file and uses vercel.json.
+#
+# Clean URLs, matching vercel.json "cleanUrls": /blog serves blog.html, and an
+# old /blog.html link redirects to /blog. The api/ Node functions do not run
+# here: the contact form goes to api/contact.php instead, and the blog and the
+# admin page fall back to reading GitHub directly.
+
+Options -MultiViews -Indexes
+DirectoryIndex index.html
+
+RewriteEngine On
+
+# --- private files -----------------------------------------------------------
+# dotfiles (.env.local, .git...) — but keep .well-known, which SSL renewal uses
+RewriteRule (^|/)\.(?!well-known/) - [R=404,L]
+# server-side sources and the contact form's local key file
+RewriteRule ^api/.+\.js$ - [R=404,L]
+RewriteRule ^api/contact-config\.php$ - [R=404,L]
+RewriteRule ^(dev-server|set-admin-password|setup-hosted-admin)\.js$ - [R=404,L]
+RewriteRule ^.+\.(cmd|md)$ - [R=404,L]
+
+# --- contact form ------------------------------------------------------------
+RewriteRule ^api/contact/?$ api/contact.php [L]
+
+# --- clean URLs ----------------------------------------------------------------
+# /index.html -> /   (THE_REQUEST is the browser's own request line, so the
+# internal rewrites below never trigger these redirects — no loops)
+RewriteCond %{THE_REQUEST} \s/+index\.html[\s?] [NC]
+RewriteRule ^ / [R=301,L]
+
+# /page.html -> /page   (any ?query is kept)
+RewriteCond %{THE_REQUEST} \s/+([^\s?]+?)\.html[\s?] [NC]
+RewriteRule ^ /%1 [R=301,L,NE]
+
+# /page -> page.html, when that file exists
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_FILENAME}.html -f
+RewriteRule ^(.+?)/?$ $1.html [L]
+
+# --- caching -------------------------------------------------------------------
+# Pages and the blog's data must never be served stale; images and fonts may be.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|json)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
