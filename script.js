@@ -320,11 +320,37 @@ if (enquiry) {
       category.focus();
       return;
     }
-    // front-end only — connect this to your mail service or form endpoint
-    msg.textContent = 'Thank you — we will get back to you shortly.';
-    enquiry.reset();
-    chipWrap && chipWrap.querySelectorAll('.chip.on').forEach(c => c.classList.remove('on'));
-    setTimeout(() => (msg.textContent = ''), 6000);
+    /* sent to info@goldenqube.com by api/contact.js (Resend) */
+    const button = enquiry.querySelector('[type="submit"]');
+    const label = button ? button.textContent : '';
+    const field = (n) => { const el = enquiry.querySelector('[name="' + n + '"]'); return el ? el.value : ''; };
+    const interests = document.getElementById('interests');
+
+    if (button) { button.disabled = true; button.textContent = 'Sending…'; }
+    msg.textContent = '';
+
+    fetch('api/contact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: field('name'), phone: field('phone'), email: field('email'),
+        category: field('category'), message: field('message'),
+        interests: interests ? interests.value : '', website: field('website')
+      })
+    })
+      .then(r => r.json().catch(() => ({})).then(data => ({ ok: r.ok && data.ok, data })))
+      .then(({ ok, data }) => {
+        if (!ok) {
+          msg.textContent = data.message || 'Your message could not be sent. Please try again, or call us.';
+          return;
+        }
+        msg.textContent = 'Thank you — we will get back to you shortly.';
+        enquiry.reset();
+        chipWrap && chipWrap.querySelectorAll('.chip.on').forEach(c => c.classList.remove('on'));
+        setTimeout(() => (msg.textContent = ''), 6000);
+      })
+      .catch(() => { msg.textContent = 'Your message could not be sent. Check your connection and try again.'; })
+      .finally(() => { if (button) { button.disabled = false; button.textContent = label; } });
   });
 }
 

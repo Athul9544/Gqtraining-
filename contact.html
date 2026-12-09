@@ -140,6 +140,9 @@
           </div>
         </div>
 
+        <!-- spam trap: hidden from people, filled in by bots; api/contact.js drops those -->
+        <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true"
+               style="position:absolute;left:-10000px;width:1px;height:1px;opacity:0">
         <button type="submit" class="btn btn-gold cf-submit">Send Message</button>
         <p class="cf-msg" id="enquiry-msg" role="status"></p>
       </form>
