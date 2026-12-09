@@ -1,0 +1,12 @@
+# Files Vercel must not upload.
+# api/contact.php is the Hostinger (PHP) twin of api/contact.js; Vercel would
+# try to build both as /api/contact and refuse the deploy.
+api/contact.php
+api/contact-config.php
+resend-config.php
+.htaccess
+
+# secrets and local-only files (listed explicitly, never deployed)
+.env*
+.git
+.vercel
