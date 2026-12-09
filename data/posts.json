@@ -1,6 +1,19 @@
 {
-  "updatedAt": "2026-12-08T13:03:16.319Z",
+  "updatedAt": "2026-12-09T04:28:47.229Z",
   "posts": [
+    {
+      "id": "zz-sync-test",
+      "slug": "zz-sync-test",
+      "title": "SYNC TEST added",
+      "tag": "Test",
+      "excerpt": "x",
+      "image": "assets/img/blog/zz-sync-test.png",
+      "imageAlt": "",
+      "link": "",
+      "body": "Body one.",
+      "date": "",
+      "published": true
+    },
     {
       "id": "new-1-mxeplz85",
       "slug": "test",
