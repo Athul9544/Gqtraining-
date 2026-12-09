@@ -1,4 +1,18 @@
 {
-  "updatedAt": "2026-12-09T05:44:28.117Z",
-  "posts": []
+  "updatedAt": "2026-12-09T05:45:08.934Z",
+  "posts": [
+    {
+      "id": "new-2-mxfpe5z9",
+      "slug": "asdwadawd",
+      "title": "asdwadawd",
+      "tag": "",
+      "excerpt": "",
+      "image": "assets/img/blog/neon-data-science-dashboard-panels-mxfpechq.png",
+      "imageAlt": "",
+      "link": "",
+      "body": "",
+      "date": "2026-12-08",
+      "published": true
+    }
+  ]
 }
